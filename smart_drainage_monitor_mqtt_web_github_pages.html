@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Smart Drainage Monitor — MQTT Web (GitHub Pages)</title>
+  <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --border: #334155;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --green: #22c55e;
+      --yellow: #eab308;
+      --red: #ef4444;
+      --blue: #38bdf8;
+      --orange: #f97316;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
+    body { background: var(--bg); color: var(--text); padding: 20px; max-width: 1080px; margin: 0 auto; }
+    header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 20px; padding-bottom: 16px; border-bottom: 1px solid var(--border); }
+    h1 { font-size: 1.35rem; font-weight: 700; }
+    .sub { color: var(--muted); font-size: 0.85rem; margin-top: 2px; }
+    .badge { padding: 6px 12px; border-radius: 999px; font-size: 0.82rem; font-weight: 600; background: #334155; }
+    .badge.ok { background: rgba(34, 197, 94, 0.2); color: #4ade80; border: 1px solid rgba(34, 197, 94, 0.4); }
+    .badge.err { background: rgba(239, 68, 68, 0.2); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.4); }
+
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; margin-bottom: 18px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
+    .card h2 { font-size: 0.82rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); margin-bottom: 8px; }
+    .val { font-size: 1.7rem; font-weight: 700; color: var(--blue); }
+    .detail { font-size: 0.85rem; color: var(--muted); margin-top: 6px; }
+
+    .status-row { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 18px; }
+    @media (max-width: 720px) { .status-row { grid-template-columns: 1fr; } }
+
+    .lamps { display: flex; gap: 16px; align-items: center; margin-top: 10px; }
+    .lamp { display: flex; align-items: center; gap: 8px; font-size: 0.9rem; color: var(--muted); }
+    .dot { width: 18px; height: 18px; border-radius: 50%; background: #334155; transition: 0.2s; }
+    .dot.HIJAU.on { background: var(--green); box-shadow: 0 0 12px var(--green); }
+    .dot.KUNING.on { background: var(--yellow); box-shadow: 0 0 12px var(--yellow); }
+    .dot.MERAH.on { background: var(--red); box-shadow: 0 0 12px var(--red); }
+
+    .motor-list { display: flex; flex-direction: column; gap: 10px; margin-top: 8px; }
+    .motor-item { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; background: #0f172a; border-radius: 8px; }
+    .pill { padding: 3px 10px; border-radius: 6px; font-size: 0.8rem; font-weight: 700; background: #334155; color: var(--muted); }
+    .pill.on { background: rgba(56, 189, 248, 0.2); color: var(--blue); }
+
+    .controls { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
+    button { border: none; border-radius: 8px; padding: 10px 16px; font-size: 0.9rem; font-weight: 600; cursor: pointer; transition: 0.15s; color: #fff; background: #334155; }
+    button:hover { opacity: 0.9; transform: translateY(-1px); }
+    .btn-auto { background: #0284c7; }
+    .btn-manual { background: #7c3aed; }
+    .btn-start { background: #16a34a; }
+    .btn-push { background: var(--orange); }
+    .btn-stop { background: #dc2626; }
+
+    .topic-bar { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+    input { flex: 1; min-width: 220px; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--border); background: #0f172a; color: var(--text); font-size: 0.9rem; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Smart Drainage Cleaner — MQTT Monitor</h1>
+      <div class="sub">Wokwi ESP32 &harr; Broker EMQX (WSS) &harr; GitHub Pages</div>
+    </div>
+    <span id="connBadge" class="badge">Menghubungkan MQTT...</span>
+  </header>
+
+  <section class="grid">
+    <div class="card">
+      <h2>S1 Air Hulu (Pin 25/VP)</h2>
+      <div class="val" id="hHulu">-- cm</div>
+      <div class="detail" id="d1Raw">Jarak sensor: -- cm</div>
+    </div>
+    <div class="card">
+      <h2>S2 Air Hilir (Pin 26/VN)</h2>
+      <div class="val" id="hHilir">-- cm</div>
+      <div class="detail" id="d2Raw">Jarak sensor: -- cm</div>
+    </div>
+    <div class="card">
+      <h2>Selisih Air (&Delta;H / Error)</h2>
+      <div class="val" id="errVal">-- cm</div>
+      <div class="detail" id="deltaVal">Delta-H: -- cm (Batas: 2.0 cm)</div>
+    </div>
+    <div class="card">
+      <h2>S3 Tong &amp; S4 Bak Sementara</h2>
+      <div class="val" id="tongPct">-- %</div>
+      <div class="detail" id="bakPct">Bak Sementara: -- %</div>
+    </div>
+  </section>
+
+  <section class="status-row">
+    <div class="card">
+      <h2>Status Sistem &amp; Pilot Lamp</h2>
+      <div style="font-size: 1.15rem; font-weight: 700; margin-top: 4px;" id="sysState">Menunggu data...</div>
+      <div class="detail" id="sysMode">Mode: -- | Siklus: 0</div>
+      <div class="lamps">
+        <div class="lamp"><span id="dotHIJAU" class="dot HIJAU"></span>Hijau</div>
+        <div class="lamp"><span id="dotKUNING" class="dot KUNING"></span>Kuning</div>
+        <div class="lamp"><span id="dotMERAH" class="dot MERAH"></span>Merah</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Status Aktuator</h2>
+      <div class="motor-list">
+        <div class="motor-item">
+          <span>Motor Conveyor (Pin 5)</span>
+          <span id="convPill" class="pill">MATI</span>
+        </div>
+        <div class="motor-item">
+          <span>Linear Actuator (Pin 17)</span>
+          <span id="pushPill" class="pill">MATI</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="card" style="margin-bottom: 14px;">
+    <h2>Kendali Jarak Jauh (Publish ke ESP32)</h2>
+    <div class="controls">
+      <button class="btn-auto" onclick="sendCmd('AUTO')">Mode AUTO</button>
+      <button class="btn-manual" onclick="sendCmd('MANUAL')">Mode MANUAL</button>
+      <button class="btn-start" onclick="sendCmd('START')">START Conveyor</button>
+      <button class="btn-push" onclick="sendCmd('PUSH')">PUSH Actuator (5s)</button>
+      <button class="btn-stop" onclick="sendCmd('STOP')">STOP Semua</button>
+    </div>
+    <div class="detail" id="lastUpdate">Terakhir diperbarui: -</div>
+  </section>
+
+  <section class="card">
+    <h2>Konfigurasi Topic MQTT</h2>
+    <div class="topic-bar">
+      <input id="topicPrefix" type="text" value="ugm/trik/smart_drainage/device01" />
+      <button onclick="reconnectTopic()">Terapkan Topic</button>
+    </div>
+    <div class="detail">Harus sama persis dengan <code>TOPIC_TELEMETRY</code> &amp; <code>TOPIC_COMMAND</code> di kode ESP32.</div>
+  </section>
+
+  <script>
+    const BROKER_WSS = "wss://broker.emqx.io:8084/mqtt";
+    let client = null;
+    let currentPrefix = document.getElementById("topicPrefix").value.trim();
+
+    function connectMqtt() {
+      const badge = document.getElementById("connBadge");
+      badge.className = "badge";
+      badge.textContent = "Menghubungkan MQTT...";
+
+      const clientId = "WebGitHub_" + Math.random().toString(16).slice(2, 8);
+      client = mqtt.connect(BROKER_WSS, { clientId, clean: true, reconnectPeriod: 3000 });
+
+      client.on("connect", () => {
+        badge.className = "badge ok";
+        badge.textContent = "MQTT Terhubung (WSS)";
+        client.subscribe(currentPrefix + "/telemetry");
+      });
+
+      client.on("close", () => {
+        badge.className = "badge err";
+        badge.textContent = "MQTT Terputus";
+      });
+
+      client.on("message", (topic, message) => {
+        try {
+          const d = JSON.parse(message.toString());
+          updateUI(d);
+        } catch (e) {
+          console.error("JSON invalid:", e);
+        }
+      });
+    }
+
+    function reconnectTopic() {
+      const next = document.getElementById("topicPrefix").value.trim().replace(/\/+$/, "");
+      if (!next) return;
+      if (client && client.connected) {
+        client.unsubscribe(currentPrefix + "/telemetry");
+        currentPrefix = next;
+        client.subscribe(currentPrefix + "/telemetry");
+      } else {
+        currentPrefix = next;
+      }
+    }
+
+    function sendCmd(action) {
+      if (!client || !client.connected) {
+        alert("MQTT belum terhubung!");
+        return;
+      }
+      client.publish(currentPrefix + "/command", action);
+    }
+
+    function updateUI(d) {
+      document.getElementById("hHulu").textContent = d.d1_cm > 0 ? d.h_hulu_cm.toFixed(1) + " cm" : "ERR";
+      document.getElementById("d1Raw").textContent = d.d1_cm > 0 ? `Jarak sensor: ${d.d1_cm.toFixed(1)} cm` : "Sensor tidak terbaca";
+
+      document.getElementById("hHilir").textContent = d.d2_cm > 0 ? d.h_hilir_cm.toFixed(1) + " cm" : "ERR";
+      document.getElementById("d2Raw").textContent = d.d2_cm > 0 ? `Jarak sensor: ${d.d2_cm.toFixed(1)} cm` : "Sensor tidak terbaca";
+
+      document.getElementById("errVal").textContent = d.err_cm.toFixed(1) + " cm";
+      document.getElementById("deltaVal").textContent = `Delta-H: ${d.delta_h_cm.toFixed(1)} cm (Batas: 2.0 cm)`;
+
+      document.getElementById("tongPct").textContent = d.d3_cm > 0 ? `Tong: ${d.tong_pct.toFixed(1)}%` : "Tong: ERR";
+      document.getElementById("bakPct").textContent = d.d4_cm > 0 ? `Bak Sementara: ${d.bak_pct.toFixed(1)}% (${d.d4_cm.toFixed(1)} cm)` : "Bak Sementara: ERR";
+
+      document.getElementById("sysState").textContent = d.state;
+      document.getElementById("sysMode").textContent = `Mode: ${d.mode} | Siklus: ${d.cycles} | WiFi RSSI: ${d.rssi} dBm`;
+
+      ["HIJAU", "KUNING", "MERAH"].forEach(c => {
+        document.getElementById("dot" + c).classList.toggle("on", d.lamp === c);
+      });
+
+      const conv = document.getElementById("convPill");
+      conv.textContent = d.conv_on ? "NYALA" : "MATI";
+      conv.classList.toggle("on", !!d.conv_on);
+
+      const push = document.getElementById("pushPill");
+      push.textContent = d.push_on ? "NYALA" : "MATI";
+      push.classList.toggle("on", !!d.push_on);
+
+      document.getElementById("lastUpdate").textContent = "Terakhir diperbarui: " + new Date().toLocaleTimeString("id-ID");
+    }
+
+    connectMqtt();
+  </script>
+</body>
+</html>
